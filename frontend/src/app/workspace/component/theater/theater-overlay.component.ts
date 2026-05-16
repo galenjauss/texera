@@ -22,6 +22,7 @@ import { Subscription } from "rxjs";
 import * as joint from "jointjs";
 import { ParticlePool } from "./renderer/particle-pool";
 import { EdgeGeometryCache } from "./renderer/edge-geometry";
+import { GlowRenderer } from "./renderer/glow-renderer";
 import { THEATER_COLORS } from "./renderer/color-roles";
 import { WorkflowStatusService } from "../../service/workflow-status/workflow-status.service";
 import { OperatorState, OperatorStatistics } from "../../types/execute-workflow.interface";
@@ -85,6 +86,8 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
   private readonly pool = new ParticlePool(PARTICLE_CAPACITY);
   private geometry?: EdgeGeometryCache;
   private readonly streams = new Map<string, PortStream>();
+  private readonly opStates = new Map<string, OperatorState>();
+  private readonly glow = new GlowRenderer();
   private lastFrameMs = 0;
   private resizeListener: (() => void) | null = null;
   private statusSub?: Subscription;
@@ -113,6 +116,13 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
    * particle rate. The rAF loop reads these targets and smooths toward them.
    */
   private handleStatsUpdate(stats: Record<string, OperatorStatistics>): void {
+    // Track operator state so the glow renderer can pulse on Running
+    // operators and fade on Completed ones.
+    this.opStates.clear();
+    for (const opId of Object.keys(stats)) {
+      this.opStates.set(opId, stats[opId].operatorState);
+    }
+
     const links = this.paper.model.getLinks();
     for (const link of links) {
       const linkId = String(link.id ?? "");
@@ -191,6 +201,7 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
     this.geometry?.clear();
     this.geometry = undefined;
     this.streams.clear();
+    this.opStates.clear();
   }
 
   private tick(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, resize: () => void): void {
@@ -255,6 +266,10 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+
+    // Operator glow rendered on top of particles so highlighted operators
+    // remain visible even when their input edge is dense with particles.
+    this.glow.draw(ctx, this.paper, this.opStates, nowMs);
   }
 }
 
