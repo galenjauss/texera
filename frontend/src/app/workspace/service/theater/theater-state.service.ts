@@ -21,15 +21,40 @@ import { Injectable } from "@angular/core";
 import { BehaviorSubject, Observable } from "rxjs";
 
 /**
- * Single source of truth for whether Workflow Theater is currently visible.
- * Owns the toggle state only. Renderer state and snapshot buffers live in
- * dedicated services added in later tasks (T04+).
+ * Visible state of the particle-click tooltip. Positioned in client (viewport)
+ * coordinates so it stays glued to the click position without needing to
+ * reapply the paper transform.
+ */
+export interface TheaterTooltipState {
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly operatorId: string;
+  readonly workerId: string | null;
+  readonly tuple: ReadonlyArray<string>;
+}
+
+/**
+ * Currently-selected operator for the Theater side panel (T09).
+ */
+export interface TheaterSelectedOperator {
+  readonly operatorId: string;
+}
+
+/**
+ * Single source of truth for Theater toggle, tooltip, and side-panel state.
+ * Renderer state (particles, snapshots) lives in dedicated services added in
+ * later tasks (T10+).
  */
 @Injectable({ providedIn: "root" })
 export class TheaterStateService {
   private readonly _enabled$ = new BehaviorSubject<boolean>(false);
+  private readonly _tooltip$ = new BehaviorSubject<TheaterTooltipState | null>(null);
+  private readonly _selectedOperator$ = new BehaviorSubject<TheaterSelectedOperator | null>(null);
 
   readonly enabled$: Observable<boolean> = this._enabled$.asObservable();
+  readonly tooltip$: Observable<TheaterTooltipState | null> = this._tooltip$.asObservable();
+  readonly selectedOperator$: Observable<TheaterSelectedOperator | null> =
+    this._selectedOperator$.asObservable();
 
   get enabled(): boolean {
     return this._enabled$.value;
@@ -37,6 +62,10 @@ export class TheaterStateService {
 
   toggle(): void {
     this._enabled$.next(!this._enabled$.value);
+    if (!this._enabled$.value) {
+      this.hideTooltip();
+      this.clearSelectedOperator();
+    }
   }
 
   enable(): void {
@@ -45,5 +74,27 @@ export class TheaterStateService {
 
   disable(): void {
     this._enabled$.next(false);
+    this.hideTooltip();
+    this.clearSelectedOperator();
+  }
+
+  showTooltip(state: TheaterTooltipState): void {
+    this._tooltip$.next(state);
+  }
+
+  hideTooltip(): void {
+    if (this._tooltip$.value !== null) {
+      this._tooltip$.next(null);
+    }
+  }
+
+  selectOperator(operatorId: string): void {
+    this._selectedOperator$.next({ operatorId });
+  }
+
+  clearSelectedOperator(): void {
+    if (this._selectedOperator$.value !== null) {
+      this._selectedOperator$.next(null);
+    }
   }
 }

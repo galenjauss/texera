@@ -26,6 +26,9 @@ import { GlowRenderer } from "./renderer/glow-renderer";
 import { QueueRenderer } from "./renderer/queue-renderer";
 import { THEATER_COLORS } from "./renderer/color-roles";
 import { WorkflowStatusService } from "../../service/workflow-status/workflow-status.service";
+import { WorkflowWebsocketService } from "../../service/workflow-websocket/workflow-websocket.service";
+import { TheaterStateService } from "../../service/theater/theater-state.service";
+import { OperatorCurrentTuples, WorkerTuples } from "../../types/workflow-websocket.interface";
 import { OperatorState, OperatorStatistics } from "../../types/execute-workflow.interface";
 
 const PARTICLE_CAPACITY = 1000;
@@ -106,20 +109,135 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
   private lastFrameMs = 0;
   private resizeListener: (() => void) | null = null;
   private statusSub?: Subscription;
+  private tuplesSub?: Subscription;
+  private readonly latestTuples = new Map<string, OperatorCurrentTuples>();
+  private clickListener: ((e: MouseEvent) => void) | null = null;
+  private keyListener: ((e: KeyboardEvent) => void) | null = null;
 
-  constructor(private readonly statusService: WorkflowStatusService) {}
+  constructor(
+    private readonly statusService: WorkflowStatusService,
+    private readonly websocketService: WorkflowWebsocketService,
+    private readonly theaterState: TheaterStateService
+  ) {}
 
   ngAfterViewInit(): void {
     this.startLoop();
     this.statusSub = this.statusService.getStatusUpdateStream().subscribe(stats => {
       this.handleStatsUpdate(stats);
     });
+    this.tuplesSub = this.websocketService
+      .subscribeToEvent("OperatorCurrentTuplesUpdateEvent")
+      .subscribe(event => {
+        if (event && event.operatorID) {
+          this.latestTuples.set(event.operatorID, event);
+        }
+      });
+    this.attachInteraction();
   }
 
   ngOnDestroy(): void {
     this.statusSub?.unsubscribe();
     this.statusSub = undefined;
+    this.tuplesSub?.unsubscribe();
+    this.tuplesSub = undefined;
+    this.detachInteraction();
     this.stopLoop();
+  }
+
+  // -------------------------------------------------------------- interaction
+
+  /**
+   * Attach a wrapper-level click listener that hit-tests against the active
+   * particle set. The canvas itself keeps pointer-events: none, so clicks on
+   * empty space still reach JointJS — only direct particle hits steal the
+   * gesture for the Theater tooltip.
+   */
+  private attachInteraction(): void {
+    if (!this.wrapperEl) return;
+
+    this.clickListener = (e: MouseEvent) => this.handleWrapperClick(e);
+    this.wrapperEl.addEventListener("click", this.clickListener);
+
+    this.keyListener = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        this.theaterState.hideTooltip();
+      }
+    };
+    document.addEventListener("keydown", this.keyListener);
+  }
+
+  private detachInteraction(): void {
+    if (this.clickListener && this.wrapperEl) {
+      this.wrapperEl.removeEventListener("click", this.clickListener);
+    }
+    this.clickListener = null;
+    if (this.keyListener) {
+      document.removeEventListener("keydown", this.keyListener);
+    }
+    this.keyListener = null;
+    this.latestTuples.clear();
+  }
+
+  private handleWrapperClick(event: MouseEvent): void {
+    if (!this.geometry) return;
+    const hit = this.hitTestParticle(event.clientX, event.clientY);
+    if (!hit) {
+      this.theaterState.hideTooltip();
+      return;
+    }
+    const sourceOpId = this.resolveSourceOperator(hit.edgeId);
+    if (!sourceOpId) {
+      this.theaterState.hideTooltip();
+      return;
+    }
+    const sample = this.pickSampleTuple(sourceOpId);
+    this.theaterState.showTooltip({
+      clientX: event.clientX,
+      clientY: event.clientY,
+      operatorId: sourceOpId,
+      workerId: sample?.workerID ?? null,
+      tuple: sample?.tuple ?? [],
+    });
+  }
+
+  /** Find the alive particle whose current screen position is closest to (cx, cy). */
+  private hitTestParticle(cx: number, cy: number): { edgeId: string } | null {
+    if (!this.geometry) return null;
+    const nowMs = performance.now();
+    const radiusPx = 12;
+    const radiusSq = radiusPx * radiusPx;
+    let bestSq = radiusSq;
+    let best: { edgeId: string } | null = null;
+    const particles = this.pool.particles;
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      if (!p.alive) continue;
+      const lut = this.geometry.get(p.edgeId, nowMs);
+      if (!lut) continue;
+      const local = EdgeGeometryCache.sampleAt(lut, p.t);
+      const client = this.paper.localToClientPoint(local);
+      const dx = client.x - cx;
+      const dy = client.y - cy;
+      const dsq = dx * dx + dy * dy;
+      if (dsq < bestSq) {
+        bestSq = dsq;
+        best = { edgeId: p.edgeId };
+      }
+    }
+    return best;
+  }
+
+  private resolveSourceOperator(linkId: string): string | null {
+    const cell = this.paper.model.getCell(linkId) as joint.dia.Link | undefined;
+    const sourceId = cell?.attributes?.source?.id;
+    return sourceId != null ? String(sourceId) : null;
+  }
+
+  private pickSampleTuple(opId: string): WorkerTuples | null {
+    const op = this.latestTuples.get(opId);
+    if (!op || op.tuples.length === 0) return null;
+    const idx = Math.floor(Math.random() * op.tuples.length);
+    return op.tuples[idx];
   }
 
   // ------------------------------------------------------------- stats wiring
