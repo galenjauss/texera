@@ -40,11 +40,19 @@ export interface EdgeLUT {
 export class EdgeGeometryCache {
   private readonly cache = new Map<string, EdgeLUT>();
   private readonly cachedAtMs = new Map<string, number>();
+  /** Negative cache: timestamp of last failed recompute per link. */
+  private readonly failedAtMs = new Map<string, number>();
 
   constructor(
     private readonly paper: joint.dia.Paper,
     private readonly sampleCount: number = 64,
-    private readonly ttlMs: number = 500
+    private readonly ttlMs: number = 500,
+    /**
+     * Negative-cache TTL. After a failed recompute (no view yet, empty
+     * path, link deleted), suppress further attempts for this many ms
+     * so the rAF loop doesn't churn every frame.
+     */
+    private readonly negativeTtlMs: number = 100
   ) {}
 
   /**
@@ -57,17 +65,21 @@ export class EdgeGeometryCache {
       const lut = this.cache.get(linkId);
       if (lut) return lut;
     }
+    const failedAt = this.failedAtMs.get(linkId) ?? -Infinity;
+    if (nowMs - failedAt < this.negativeTtlMs) return null;
     return this.recompute(linkId, nowMs);
   }
 
   invalidate(linkId: string): void {
     this.cache.delete(linkId);
     this.cachedAtMs.delete(linkId);
+    this.failedAtMs.delete(linkId);
   }
 
   clear(): void {
     this.cache.clear();
     this.cachedAtMs.clear();
+    this.failedAtMs.clear();
   }
 
   /**
@@ -90,13 +102,20 @@ export class EdgeGeometryCache {
     const view = this.paper.findViewByModel(linkId) as joint.dia.LinkView | undefined;
     if (!view) {
       this.invalidate(linkId);
+      this.failedAtMs.set(linkId, nowMs);
       return null;
     }
     try {
       const path = view.getConnection();
-      if (!path) return null;
+      if (!path) {
+        this.failedAtMs.set(linkId, nowMs);
+        return null;
+      }
       const length = path.length();
-      if (!Number.isFinite(length) || length <= 0) return null;
+      if (!Number.isFinite(length) || length <= 0) {
+        this.failedAtMs.set(linkId, nowMs);
+        return null;
+      }
 
       const sampleCount = this.sampleCount;
       const xs = new Float32Array(sampleCount);
@@ -104,15 +123,20 @@ export class EdgeGeometryCache {
       for (let i = 0; i < sampleCount; i++) {
         const t = sampleCount === 1 ? 0 : i / (sampleCount - 1);
         const pt = path.pointAt(t);
-        if (!pt) return null;
+        if (!pt) {
+          this.failedAtMs.set(linkId, nowMs);
+          return null;
+        }
         xs[i] = pt.x;
         ys[i] = pt.y;
       }
       const lut: EdgeLUT = { xs, ys, length, sampleCount };
       this.cache.set(linkId, lut);
       this.cachedAtMs.set(linkId, nowMs);
+      this.failedAtMs.delete(linkId);
       return lut;
     } catch {
+      this.failedAtMs.set(linkId, nowMs);
       return null;
     }
   }

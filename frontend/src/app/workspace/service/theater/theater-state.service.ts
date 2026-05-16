@@ -69,8 +69,7 @@ export class TheaterStateService {
   toggle(): void {
     this._enabled$.next(!this._enabled$.value);
     if (!this._enabled$.value) {
-      this.hideTooltip();
-      this.clearSelectedOperator();
+      this.resetVisibleState();
     }
   }
 
@@ -80,8 +79,20 @@ export class TheaterStateService {
 
   disable(): void {
     this._enabled$.next(false);
+    this.resetVisibleState();
+  }
+
+  /**
+   * Drop every piece of UI-visible Theater state. Called on toggle off /
+   * disable so the scrubber, tooltip, and side panel don't briefly flash
+   * stale content on re-enable.
+   */
+  private resetVisibleState(): void {
     this.hideTooltip();
     this.clearSelectedOperator();
+    this.clearRewind();
+    if (this._snapshotCount$.value !== 0) this._snapshotCount$.next(0);
+    if (this._executionCompleted$.value) this._executionCompleted$.next(false);
   }
 
   showTooltip(state: TheaterTooltipState): void {

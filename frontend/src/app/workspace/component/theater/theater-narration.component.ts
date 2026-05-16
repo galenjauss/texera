@@ -17,7 +17,8 @@
  * under the License.
  */
 
-import { Component, inject } from "@angular/core";
+import { Component, DestroyRef, inject } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { NgIf } from "@angular/common";
 import { TheaterNarrationService } from "../../service/theater/theater-narration.service";
 
@@ -175,6 +176,7 @@ import { TheaterNarrationService } from "../../service/theater/theater-narration
 })
 export class TheaterNarrationComponent {
   private readonly narrationService = inject(TheaterNarrationService);
+  private readonly destroyRef = inject(DestroyRef);
 
   loading = false;
   narration: string | null = null;
@@ -184,20 +186,26 @@ export class TheaterNarrationComponent {
     if (this.loading) return;
     this.loading = true;
     this.error = null;
-    this.narrationService.narrate().subscribe({
-      next: response => {
-        this.loading = false;
-        if (response.error) {
-          this.error = response.error;
-        } else {
-          this.narration = response.narration;
-        }
-      },
-      error: err => {
-        this.loading = false;
-        this.error = err?.message ?? "Narration request failed.";
-      },
-    });
+    this.narrationService
+      .narrate()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: response => {
+          this.loading = false;
+          if (response.error) {
+            this.error = response.error;
+          } else {
+            this.narration = response.narration;
+          }
+        },
+        error: err => {
+          this.loading = false;
+          // Surface the server's error body (e.g., LiteLLM auth message)
+          // rather than Angular's generic "Http failure response" wrapper.
+          this.error =
+            err?.error?.error ?? err?.error?.message ?? err?.message ?? "Narration request failed.";
+        },
+      });
   }
 
   dismiss(): void {
