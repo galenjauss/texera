@@ -21,9 +21,11 @@
   <div
     id="workflow-editor"
     (contextmenu)="nzContextMenu.create($event, menu)"></div>
-  <canvas
-    id="theater-smoke"
-    #theaterSmokeCanvas></canvas>
+  <texera-theater-overlay
+    *ngIf="theaterEnabled$ | async"
+    [paper]="paper"
+    [wrapperEl]="editorWrapper"></texera-theater-overlay>
+  <texera-theater-toggle-button></texera-theater-toggle-button>
   <nz-dropdown-menu
     nzNoAnimation
     #menu="nzDropdownMenu">

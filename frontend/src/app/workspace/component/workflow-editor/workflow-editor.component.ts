@@ -18,7 +18,7 @@
  */
 
 import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit } from "@angular/core";
-import { combineLatest, fromEvent, merge, Subject } from "rxjs";
+import { combineLatest, fromEvent, merge, Observable, Subject } from "rxjs";
 import { NzModalCommentBoxComponent } from "./comment-box-modal/nz-modal-comment-box.component";
 import { NzModalRef, NzModalService } from "ng-zorro-antd/modal";
 import { DragDropService } from "../../service/drag-drop/drag-drop.service";
@@ -46,8 +46,11 @@ import concaveman from "concaveman";
 import { OperatorResultSummary, AgentService } from "../../service/agent/agent.service";
 import { NzNoAnimationDirective } from "ng-zorro-antd/core/animation";
 import { ContextMenuComponent } from "./context-menu/context-menu/context-menu.component";
-import { NgIf } from "@angular/common";
+import { AsyncPipe, NgIf } from "@angular/common";
 import { AgentInteractionComponent } from "../agent/agent-interaction/agent-interaction.component";
+import { TheaterOverlayComponent } from "../theater/theater-overlay.component";
+import { TheaterToggleButtonComponent } from "../theater/theater-toggle-button.component";
+import { TheaterStateService } from "../../service/theater/theater-state.service";
 
 // jointjs interactive options for enabling and disabling interactivity
 // https://resources.jointjs.com/docs/jointjs/v3.2/joint.html#dia.Paper.prototype.options.interactive
@@ -88,7 +91,7 @@ export const MAIN_CANVAS = {
   selector: "texera-workflow-editor",
   templateUrl: "workflow-editor.component.html",
   styleUrls: ["workflow-editor.component.scss"],
-  imports: [NzDropdownMenuComponent, NzNoAnimationDirective, ContextMenuComponent, NgIf, AgentInteractionComponent],
+  imports: [NzDropdownMenuComponent, NzNoAnimationDirective, ContextMenuComponent, NgIf, AgentInteractionComponent, AsyncPipe, TheaterOverlayComponent, TheaterToggleButtonComponent],
 })
 export class WorkflowEditorComponent implements OnInit, AfterViewInit, OnDestroy {
   editor!: HTMLElement;
@@ -107,6 +110,9 @@ export class WorkflowEditorComponent implements OnInit, AfterViewInit, OnDestroy
     displayName: string;
     position: { x: number; y: number };
   } | null = null;
+
+  // Workflow Theater visibility — wired in T03.
+  readonly theaterEnabled$: Observable<boolean>;
 
   // Cached agent result summaries for port label display
 
@@ -128,9 +134,11 @@ export class WorkflowEditorComponent implements OnInit, AfterViewInit, OnDestroy
     public nzContextMenu: NzContextMenuService,
     private elementRef: ElementRef,
     private config: GuiConfigService,
-    private agentService: AgentService
+    private agentService: AgentService,
+    private theaterState: TheaterStateService
   ) {
     this.wrapper = this.workflowActionService.getJointGraphWrapper();
+    this.theaterEnabled$ = this.theaterState.enabled$;
   }
 
   private operatorSummaries: Map<string, OperatorResultSummary> = new Map();
@@ -205,80 +213,10 @@ export class WorkflowEditorComponent implements OnInit, AfterViewInit, OnDestroy
     this.invokeResize();
     this.handleCenterEvent();
     this.handleOperatorChatButton();
-    this._initTheaterSmokeTest();
   }
 
   ngOnDestroy(): void {
     document.removeEventListener("keydown", this._handleKeyboardAction.bind(this));
-    this._teardownTheaterSmokeTest();
-  }
-
-  // ===========================================================================
-  // THEATER SMOKE TEST (T02) — throwaway. Remove after visual verification.
-  // Validates that a <canvas> overlay can stay synced to JointJS paper
-  // translate/scale without breaking JointJS click handling.
-  // ===========================================================================
-  private theaterSmokeCanvas?: HTMLCanvasElement;
-  private theaterSmokeRafId: number | null = null;
-
-  private _initTheaterSmokeTest(): void {
-    const canvas = document.getElementById("theater-smoke") as HTMLCanvasElement | null;
-    if (!canvas || !this.paper) return;
-    this.theaterSmokeCanvas = canvas;
-
-    const resize = () => {
-      const w = this.editorWrapper.offsetWidth;
-      const h = this.editorWrapper.offsetHeight;
-      if (canvas.width !== w) canvas.width = w;
-      if (canvas.height !== h) canvas.height = h;
-    };
-    resize();
-    window.addEventListener("resize", resize);
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const start = performance.now();
-    const frame = () => {
-      resize();
-
-      // Sync overlay transform to JointJS paper matrix.
-      const t = this.paper.translate();
-      const s = this.paper.scale();
-      canvas.style.transform = `matrix(${s.sx}, 0, 0, ${s.sy}, ${t.tx}, ${t.ty})`;
-
-      // Draw probe at fixed paper-local coordinates (200, 200) with an orbiting dot.
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const now = performance.now() - start;
-      const angle = (now / 1000) * 2 * Math.PI; // 1 Hz
-
-      // Fixed anchor at paper-local (200, 200).
-      ctx.fillStyle = "#ff3355";
-      ctx.beginPath();
-      ctx.arc(200, 200, 6, 0, 2 * Math.PI);
-      ctx.fill();
-
-      // Orbiting dot to confirm rAF is running.
-      ctx.fillStyle = "#33ddff";
-      ctx.beginPath();
-      ctx.arc(200 + Math.cos(angle) * 40, 200 + Math.sin(angle) * 40, 4, 0, 2 * Math.PI);
-      ctx.fill();
-
-      this.theaterSmokeRafId = requestAnimationFrame(frame);
-    };
-    this.theaterSmokeRafId = requestAnimationFrame(frame);
-
-    // Console banner so smoke test is obvious in DevTools.
-    // eslint-disable-next-line no-console
-    console.log("[Theater T02] smoke test active — red dot anchored at paper-local (200,200), cyan dot orbiting.");
-  }
-
-  private _teardownTheaterSmokeTest(): void {
-    if (this.theaterSmokeRafId !== null) {
-      cancelAnimationFrame(this.theaterSmokeRafId);
-      this.theaterSmokeRafId = null;
-    }
   }
 
   private _handleKeyboardAction(event: any) {
