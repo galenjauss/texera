@@ -358,6 +358,21 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
         stream.queueDepth = Math.max(0, stream.queueDepth - QUEUE_DECAY_PER_SEC * dtSec);
       }
     }
+
+    // Push a snapshot so the scrubber can rewind to this moment. Particle
+    // positions are intentionally not captured — advection freezes during
+    // rewind so the existing in-flight particles read as paused.
+    const snapQueueRatios = new Map<string, number>();
+    this.streams.forEach((stream, linkId) => {
+      if (stream.queueDepth > 0) snapQueueRatios.set(linkId, stream.queueDepth / QUEUE_CAP);
+    });
+    const snap: TheaterSnapshot = {
+      timestampMs: nowMs,
+      opStates: new Map(this.opStates),
+      queueRatios: snapQueueRatios,
+    };
+    this.snapshots.push(snap);
+    this.theaterState.setSnapshotCount(this.snapshots.size);
   }
 
   private getOrCreateStream(linkId: string): PortStream {

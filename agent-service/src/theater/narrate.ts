@@ -55,7 +55,7 @@ const NarrateBodySchema = t.Object({
  * Default model — matches the agent service's general default. LiteLLM aliases
  * map this to the underlying provider via litellm-config.yaml.
  */
-const DEFAULT_MODEL = "claude-haiku-4-5";
+const DEFAULT_MODEL = "claude-haiku-4.5";
 
 /**
  * Theater narration router. Mount under env.API_PREFIX so the final route is
