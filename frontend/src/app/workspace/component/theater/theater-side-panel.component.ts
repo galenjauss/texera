@@ -18,7 +18,7 @@
  */
 
 import { AfterViewInit, ChangeDetectorRef, Component, OnDestroy, inject } from "@angular/core";
-import { AsyncPipe, NgFor, NgIf } from "@angular/common";
+import { AsyncPipe, DecimalPipe, NgFor, NgIf } from "@angular/common";
 import { Subscription } from "rxjs";
 import { TheaterStateService } from "../../service/theater/theater-state.service";
 import { WorkflowActionService } from "../../service/workflow-graph/model/workflow-action.service";
@@ -41,7 +41,7 @@ import { OperatorState, OperatorStatistics } from "../../types/execute-workflow.
  */
 @Component({
   selector: "texera-theater-side-panel",
-  imports: [AsyncPipe, NgFor, NgIf],
+  imports: [AsyncPipe, DecimalPipe, NgFor, NgIf],
   templateUrl: "./theater-side-panel.component.html",
   styleUrls: ["./theater-side-panel.component.scss"],
 })
