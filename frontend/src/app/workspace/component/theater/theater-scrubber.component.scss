@@ -1,0 +1,173 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+:host {
+  pointer-events: none;
+}
+
+.theater-scrubber {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 35;
+  width: min(720px, calc(100% - 64px));
+  padding: 10px 16px 8px;
+  border-radius: 12px;
+  background: rgba(11, 19, 32, 0.94);
+  color: #d6f1ff;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 11px;
+  box-shadow: 0 0 0 1px rgba(94, 229, 255, 0.3), 0 8px 24px rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+
+  &.rewinding {
+    box-shadow: 0 0 0 1px rgba(255, 208, 102, 0.55), 0 0 16px rgba(255, 208, 102, 0.25),
+      0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+}
+
+.scrubber-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.scrubber-label {
+  flex-shrink: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(94, 229, 255, 0.15);
+  color: #5ee5ff;
+
+  .rewinding & {
+    background: rgba(255, 208, 102, 0.18);
+    color: #ffd066;
+  }
+}
+
+.scrubber-slider {
+  flex: 1;
+  appearance: none;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    rgba(94, 229, 255, 0.5),
+    rgba(94, 229, 255, 0.15)
+  );
+  outline: none;
+  cursor: pointer;
+
+  &::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #5ee5ff;
+    box-shadow: 0 0 0 3px rgba(94, 229, 255, 0.25);
+    cursor: grab;
+    border: none;
+  }
+
+  &::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #5ee5ff;
+    border: none;
+    box-shadow: 0 0 0 3px rgba(94, 229, 255, 0.25);
+    cursor: grab;
+  }
+
+  .rewinding & {
+    background: linear-gradient(
+      90deg,
+      rgba(255, 208, 102, 0.55),
+      rgba(255, 208, 102, 0.15)
+    );
+
+    &::-webkit-slider-thumb {
+      background: #ffd066;
+      box-shadow: 0 0 0 3px rgba(255, 208, 102, 0.3);
+    }
+    &::-moz-range-thumb {
+      background: #ffd066;
+      box-shadow: 0 0 0 3px rgba(255, 208, 102, 0.3);
+    }
+  }
+}
+
+.scrubber-index {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  min-width: 56px;
+  text-align: right;
+  color: rgba(214, 241, 255, 0.7);
+  font-size: 11px;
+}
+
+.scrubber-live,
+.scrubber-replay {
+  flex-shrink: 0;
+  border: 1px solid rgba(94, 229, 255, 0.4);
+  background: transparent;
+  color: #5ee5ff;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+
+  &:hover {
+    background: rgba(94, 229, 255, 0.12);
+    border-color: rgba(94, 229, 255, 0.7);
+  }
+}
+
+.scrubber-live {
+  border-color: rgba(255, 208, 102, 0.6);
+  color: #ffd066;
+
+  &:hover {
+    background: rgba(255, 208, 102, 0.12);
+    border-color: rgba(255, 208, 102, 0.9);
+  }
+}
+
+.scrubber-caption {
+  margin-top: 6px;
+  font-size: 10px;
+  font-style: italic;
+  color: rgba(214, 241, 255, 0.55);
+  text-align: center;
+
+  strong {
+    color: rgba(214, 241, 255, 0.85);
+    font-style: normal;
+    font-weight: 600;
+  }
+}

@@ -474,6 +474,8 @@ function broadcastToAgent(agentId: string, message: WsOutgoingMessage): void {
   }
 }
 
+import { theaterRouter } from "./theater/narrate";
+
 export function buildApp() {
   return new Elysia()
     .use(cors())
@@ -484,6 +486,7 @@ export function buildApp() {
           timestamp: new Date().toISOString(),
         }))
         .use(agentsRouter)
+        .use(theaterRouter)
     )
     .ws(`${env.API_PREFIX}/agents/:id/react`, {
       open(ws) {

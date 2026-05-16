@@ -1,0 +1,114 @@
+<!--
+ Licensed to the Apache Software Foundation (ASF) under one
+ or more contributor license agreements.  See the NOTICE file
+ distributed with this work for additional information
+ regarding copyright ownership.  The ASF licenses this file
+ to you under the Apache License, Version 2.0 (the
+ "License"); you may not use this file except in compliance
+ with the License.  You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing,
+ software distributed under the License is distributed on an
+ "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ KIND, either express or implied.  See the License for the
+ specific language governing permissions and limitations
+ under the License.
+-->
+
+<div
+  class="theater-side-panel"
+  [class.open]="(state.selectedOperator$ | async) !== null">
+  <ng-container *ngIf="(state.selectedOperator$ | async) as selected">
+    <header class="panel-header">
+      <div class="panel-title">
+        <span class="op-name">{{ customDisplayName || selected.operatorId }}</span>
+        <span
+          class="state-pill"
+          [class]="stateClass()">{{ stateLabel() }}</span>
+      </div>
+      <button
+        class="panel-close"
+        type="button"
+        (click)="close()"
+        title="Close panel">
+        &times;
+      </button>
+    </header>
+
+    <section class="panel-meta">
+      <div class="meta-row">
+        <span class="meta-key">type</span>
+        <span class="meta-val">{{ operatorType || "—" }}</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-key">id</span>
+        <span class="meta-val mono">{{ selected.operatorId }}</span>
+      </div>
+      <div
+        *ngIf="stats?.numWorkers"
+        class="meta-row">
+        <span class="meta-key">workers</span>
+        <span class="meta-val">{{ stats?.numWorkers }}</span>
+      </div>
+    </section>
+
+    <section class="panel-metrics">
+      <h4>Throughput</h4>
+      <div class="metric-row">
+        <span class="metric-key">in rows</span>
+        <span class="metric-val">{{ stats?.aggregatedInputRowCount ?? 0 | number }}</span>
+      </div>
+      <div class="metric-row">
+        <span class="metric-key">out rows</span>
+        <span class="metric-val">{{ stats?.aggregatedOutputRowCount ?? 0 | number }}</span>
+      </div>
+      <div
+        *ngIf="inputPortEntries().length > 0"
+        class="port-block">
+        <span class="port-label">input ports</span>
+        <div
+          *ngFor="let p of inputPortEntries()"
+          class="port-row">
+          <span class="port-key mono">port {{ p.key }}</span>
+          <span class="port-val">{{ p.count | number }}</span>
+        </div>
+      </div>
+      <div
+        *ngIf="outputPortEntries().length > 0"
+        class="port-block">
+        <span class="port-label">output ports</span>
+        <div
+          *ngFor="let p of outputPortEntries()"
+          class="port-row">
+          <span class="port-key mono">port {{ p.key }}</span>
+          <span class="port-val">{{ p.count | number }}</span>
+        </div>
+      </div>
+    </section>
+
+    <section
+      *ngIf="code && codeLines.length > 0"
+      class="panel-code">
+      <h4>
+        Source
+        <span
+          *ngIf="currentLine !== null"
+          class="line-indicator"
+          >▸ line {{ currentLine }}</span
+        >
+      </h4>
+      <pre class="code-block">
+<code
+            *ngFor="let line of codeLines; index as i"
+            class="code-line"
+            [class.current]="currentLine === i + 1"><span class="gutter">{{ i + 1 }}</span><span class="line-text">{{ line }}</span></code>
+      </pre>
+      <div class="code-hint">
+        Powered by UDON — line highlight tracks the Pdb breakpoint signal
+        Texera's engine already emits.
+      </div>
+    </section>
+  </ng-container>
+</div>

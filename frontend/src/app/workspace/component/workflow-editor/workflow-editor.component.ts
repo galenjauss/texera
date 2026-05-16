@@ -18,7 +18,7 @@
  */
 
 import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit } from "@angular/core";
-import { combineLatest, fromEvent, merge, Subject } from "rxjs";
+import { combineLatest, fromEvent, merge, Observable, Subject } from "rxjs";
 import { NzModalCommentBoxComponent } from "./comment-box-modal/nz-modal-comment-box.component";
 import { NzModalRef, NzModalService } from "ng-zorro-antd/modal";
 import { DragDropService } from "../../service/drag-drop/drag-drop.service";
@@ -46,8 +46,15 @@ import concaveman from "concaveman";
 import { OperatorResultSummary, AgentService } from "../../service/agent/agent.service";
 import { NzNoAnimationDirective } from "ng-zorro-antd/core/animation";
 import { ContextMenuComponent } from "./context-menu/context-menu/context-menu.component";
-import { NgIf } from "@angular/common";
+import { AsyncPipe, NgIf } from "@angular/common";
 import { AgentInteractionComponent } from "../agent/agent-interaction/agent-interaction.component";
+import { TheaterOverlayComponent } from "../theater/theater-overlay.component";
+import { TheaterToggleButtonComponent } from "../theater/theater-toggle-button.component";
+import { TheaterTooltipComponent } from "../theater/theater-tooltip.component";
+import { TheaterSidePanelComponent } from "../theater/theater-side-panel.component";
+import { TheaterScrubberComponent } from "../theater/theater-scrubber.component";
+import { TheaterNarrationComponent } from "../theater/theater-narration.component";
+import { TheaterStateService } from "../../service/theater/theater-state.service";
 
 // jointjs interactive options for enabling and disabling interactivity
 // https://resources.jointjs.com/docs/jointjs/v3.2/joint.html#dia.Paper.prototype.options.interactive
@@ -88,7 +95,7 @@ export const MAIN_CANVAS = {
   selector: "texera-workflow-editor",
   templateUrl: "workflow-editor.component.html",
   styleUrls: ["workflow-editor.component.scss"],
-  imports: [NzDropdownMenuComponent, NzNoAnimationDirective, ContextMenuComponent, NgIf, AgentInteractionComponent],
+  imports: [NzDropdownMenuComponent, NzNoAnimationDirective, ContextMenuComponent, NgIf, AgentInteractionComponent, AsyncPipe, TheaterOverlayComponent, TheaterToggleButtonComponent, TheaterTooltipComponent, TheaterSidePanelComponent, TheaterScrubberComponent, TheaterNarrationComponent],
 })
 export class WorkflowEditorComponent implements OnInit, AfterViewInit, OnDestroy {
   editor!: HTMLElement;
@@ -107,6 +114,9 @@ export class WorkflowEditorComponent implements OnInit, AfterViewInit, OnDestroy
     displayName: string;
     position: { x: number; y: number };
   } | null = null;
+
+  // Workflow Theater visibility — wired in T03.
+  readonly theaterEnabled$: Observable<boolean>;
 
   // Cached agent result summaries for port label display
 
@@ -128,9 +138,11 @@ export class WorkflowEditorComponent implements OnInit, AfterViewInit, OnDestroy
     public nzContextMenu: NzContextMenuService,
     private elementRef: ElementRef,
     private config: GuiConfigService,
-    private agentService: AgentService
+    private agentService: AgentService,
+    private theaterState: TheaterStateService
   ) {
     this.wrapper = this.workflowActionService.getJointGraphWrapper();
+    this.theaterEnabled$ = this.theaterState.enabled$;
   }
 
   private operatorSummaries: Map<string, OperatorResultSummary> = new Map();
