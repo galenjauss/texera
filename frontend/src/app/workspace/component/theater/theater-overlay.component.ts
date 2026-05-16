@@ -18,31 +18,56 @@
  */
 
 import { AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild } from "@angular/core";
+import { Subscription } from "rxjs";
 import * as joint from "jointjs";
 import { ParticlePool } from "./renderer/particle-pool";
 import { EdgeGeometryCache } from "./renderer/edge-geometry";
 import { THEATER_COLORS } from "./renderer/color-roles";
+import { WorkflowStatusService } from "../../service/workflow-status/workflow-status.service";
+import { OperatorState, OperatorStatistics } from "../../types/execute-workflow.interface";
 
-/**
- * T04 tuning constants. Stats-driven rates land in T05 — these are the
- * hard-coded floor used to validate the renderer in isolation.
- */
 const PARTICLE_CAPACITY = 1000;
-const HARDCODED_SPAWN_RATE = 10; // particles per second per visible edge
-const PARTICLE_SPEED = 0.4; // edge fractions per second → ~2.5s to traverse
+const PARTICLE_SPEED = 0.4; // edge fractions per second → ~2.5s end to end
 const PARTICLE_RADIUS = 2.5;
 const FADE_IN_MS = 180;
+
+/**
+ * Convert rows-since-last-tick into particles-per-second. Stats arrive ~1Hz,
+ * so a delta of 100 rows produces 1 particle/sec. Capped at MAX_RATE to keep
+ * the canvas readable.
+ */
+const RATE_PER_ROW = 0.01;
+const MAX_RATE = 30;
+
+/**
+ * Exponential smoothing toward the most recently computed target rate. The
+ * coefficient is per second — a value of 3 means 95% convergence in ~1s.
+ */
+const RATE_SMOOTHING = 3;
+
+interface PortStream {
+  /** Cumulative row count last seen for this link's source port. */
+  prevCount: number;
+  /** Most recent target spawn rate in particles/sec, computed on stats tick. */
+  targetRate: number;
+  /** Smoothed rate the rAF loop actually spawns at. */
+  currentRate: number;
+  /** Spawn-budget accumulator carried between frames. */
+  acc: number;
+}
 
 /**
  * Canvas overlay above the JointJS paper. Each frame:
  *   1. Resize canvas to wrapper.
  *   2. Sync canvas CSS transform to paper translate/scale.
- *   3. For each link, accumulate spawn budget; emit particles when ≥ 1.
- *   4. Advance every alive particle by deltaTime.
- *   5. Draw each as a colored dot at its position along its edge.
+ *   3. Smooth per-edge rate toward its stats-derived target.
+ *   4. Accumulate spawn budget per edge; emit particles when ≥ 1.
+ *   5. Advance every alive particle by deltaTime.
+ *   6. Draw each as a colored dot along its edge.
  *
- * T05 replaces the hard-coded spawn rate with one derived from
- * OperatorStatisticsUpdateEvent.outputPortMetrics deltas.
+ * Target rates are recomputed on every OperatorStatisticsUpdateEvent
+ * (~1Hz) from per-port row-count deltas. The visualization is therefore
+ * decorative — proportional to real throughput, not 1:1.
  */
 @Component({
   selector: "texera-theater-overlay",
@@ -59,17 +84,73 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
   private rafId: number | null = null;
   private readonly pool = new ParticlePool(PARTICLE_CAPACITY);
   private geometry?: EdgeGeometryCache;
-  private readonly spawnAcc = new Map<string, number>();
+  private readonly streams = new Map<string, PortStream>();
   private lastFrameMs = 0;
   private resizeListener: (() => void) | null = null;
+  private statusSub?: Subscription;
+
+  constructor(private readonly statusService: WorkflowStatusService) {}
 
   ngAfterViewInit(): void {
     this.startLoop();
+    this.statusSub = this.statusService.getStatusUpdateStream().subscribe(stats => {
+      this.handleStatsUpdate(stats);
+    });
   }
 
   ngOnDestroy(): void {
+    this.statusSub?.unsubscribe();
+    this.statusSub = undefined;
     this.stopLoop();
   }
+
+  // ------------------------------------------------------------- stats wiring
+
+  /**
+   * Recompute target spawn rates whenever a new OperatorStatisticsUpdateEvent
+   * arrives. Walks every visible link, looks up its source operator's
+   * outputPortMetrics, and converts the per-tick row delta to a per-second
+   * particle rate. The rAF loop reads these targets and smooths toward them.
+   */
+  private handleStatsUpdate(stats: Record<string, OperatorStatistics>): void {
+    const links = this.paper.model.getLinks();
+    for (const link of links) {
+      const linkId = String(link.id ?? "");
+      if (!linkId) continue;
+
+      const sourceOpId = String(link.attributes.source?.id ?? "");
+      const sourcePort = String(link.attributes.source?.port ?? "");
+      if (!sourceOpId || !sourcePort) continue;
+
+      const opStats = stats[sourceOpId];
+      const stream = this.getOrCreateStream(linkId);
+
+      if (!opStats || opStats.operatorState === OperatorState.Uninitialized) {
+        // Reset on (re-)initialization so a new run doesn't inherit deltas
+        // from the previous one.
+        stream.prevCount = 0;
+        stream.targetRate = 0;
+        continue;
+      }
+
+      const portKey = extractPortKey(sourcePort);
+      const currentCount = opStats.outputPortMetrics?.[portKey] ?? 0;
+      const delta = Math.max(0, currentCount - stream.prevCount);
+      stream.prevCount = currentCount;
+      stream.targetRate = Math.min(MAX_RATE, delta * RATE_PER_ROW);
+    }
+  }
+
+  private getOrCreateStream(linkId: string): PortStream {
+    let s = this.streams.get(linkId);
+    if (!s) {
+      s = { prevCount: 0, targetRate: 0, currentRate: 0, acc: 0 };
+      this.streams.set(linkId, s);
+    }
+    return s;
+  }
+
+  // -------------------------------------------------------------- render loop
 
   private startLoop(): void {
     const canvas = this.canvasRef?.nativeElement;
@@ -109,6 +190,7 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
     }
     this.geometry?.clear();
     this.geometry = undefined;
+    this.streams.clear();
   }
 
   private tick(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, resize: () => void): void {
@@ -119,7 +201,7 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
     this.lastFrameMs = now;
 
     // Sync overlay transform to JointJS paper matrix every frame so particles
-    // stay anchored to the DAG under pan/zoom (TECH-PLAN §3 fallback).
+    // stay anchored to the DAG under pan/zoom.
     const tMat = this.paper.translate();
     const sMat = this.paper.scale();
     canvas.style.transform = `matrix(${sMat.sx}, 0, 0, ${sMat.sy}, ${tMat.tx}, ${tMat.ty})`;
@@ -132,20 +214,24 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
   private spawnForVisibleEdges(dtMs: number): void {
     const links = this.paper.model.getLinks();
     const dtSec = dtMs / 1000;
+    const smoothFactor = 1 - Math.exp(-RATE_SMOOTHING * dtSec);
     for (const link of links) {
       const linkId = String(link.id ?? "");
       if (!linkId) continue;
-      let acc = (this.spawnAcc.get(linkId) ?? 0) + HARDCODED_SPAWN_RATE * dtSec;
-      while (acc >= 1) {
-        // T05: pick color via operator role + downstream port; T04 uses cyan.
+      const stream = this.getOrCreateStream(linkId);
+
+      stream.currentRate += (stream.targetRate - stream.currentRate) * smoothFactor;
+      if (stream.currentRate <= 0) continue;
+
+      stream.acc += stream.currentRate * dtSec;
+      while (stream.acc >= 1) {
+        // T06+ replaces this single color with an operator-role-based palette.
         if (!this.pool.spawn(linkId, THEATER_COLORS.particleCyan, PARTICLE_SPEED)) {
-          // Pool saturated — stop trying for this frame; let advance() free up slots.
-          acc = 0;
+          stream.acc = 0;
           break;
         }
-        acc -= 1;
+        stream.acc -= 1;
       }
-      this.spawnAcc.set(linkId, acc);
     }
   }
 
@@ -170,4 +256,14 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
     }
     ctx.globalAlpha = 1;
   }
+}
+
+/**
+ * Texera port IDs are formatted `<group>-<index>` (e.g. `output-0`). The
+ * operator-statistics map is keyed by the numeric suffix only. See
+ * `joint-ui.service.ts` for the same transform on the operator side.
+ */
+function extractPortKey(portId: string): string {
+  const dash = portId.indexOf("-");
+  return dash >= 0 ? portId.slice(dash + 1) : portId;
 }
