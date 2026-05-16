@@ -161,9 +161,13 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
     this.keyListener = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         this.theaterState.hideTooltip();
+        this.theaterState.clearSelectedOperator();
       }
     };
     document.addEventListener("keydown", this.keyListener);
+
+    // Operator clicks open the Theater side panel (T09).
+    this.paper.on("element:pointerclick", this.handleElementClick);
   }
 
   private detachInteraction(): void {
@@ -175,8 +179,17 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
       document.removeEventListener("keydown", this.keyListener);
     }
     this.keyListener = null;
+    if (this.paper) {
+      this.paper.off("element:pointerclick", this.handleElementClick);
+    }
     this.latestTuples.clear();
   }
+
+  private readonly handleElementClick = (elementView: joint.dia.ElementView): void => {
+    const id = elementView?.model?.id;
+    if (id == null) return;
+    this.theaterState.selectOperator(String(id));
+  };
 
   private handleWrapperClick(event: MouseEvent): void {
     if (!this.geometry) return;
