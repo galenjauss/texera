@@ -23,6 +23,7 @@ import * as joint from "jointjs";
 import { ParticlePool } from "./renderer/particle-pool";
 import { EdgeGeometryCache } from "./renderer/edge-geometry";
 import { GlowRenderer } from "./renderer/glow-renderer";
+import { QueueRenderer } from "./renderer/queue-renderer";
 import { THEATER_COLORS } from "./renderer/color-roles";
 import { WorkflowStatusService } from "../../service/workflow-status/workflow-status.service";
 import { OperatorState, OperatorStatistics } from "../../types/execute-workflow.interface";
@@ -46,6 +47,14 @@ const MAX_RATE = 30;
  */
 const RATE_SMOOTHING = 3;
 
+/**
+ * Bottleneck queue tuning. QUEUE_CAP is the visual saturation point
+ * (arbitrary units — "how much pile-up before color reads red"). Decay
+ * drains a queue back to zero once upstream stops out-pacing the operator.
+ */
+const QUEUE_CAP = 5000;
+const QUEUE_DECAY_PER_SEC = 600;
+
 interface PortStream {
   /** Cumulative row count last seen for this link's source port. */
   prevCount: number;
@@ -55,6 +64,10 @@ interface PortStream {
   currentRate: number;
   /** Spawn-budget accumulator carried between frames. */
   acc: number;
+  /** Last seen aggregatedOutputRowCount on the link's target operator. */
+  prevTargetOutput: number;
+  /** Bottleneck queue depth in arbitrary units, clamped [0, QUEUE_CAP]. */
+  queueDepth: number;
 }
 
 /**
@@ -88,6 +101,8 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
   private readonly streams = new Map<string, PortStream>();
   private readonly opStates = new Map<string, OperatorState>();
   private readonly glow = new GlowRenderer();
+  private readonly queue = new QueueRenderer();
+  private lastStatsMs = 0;
   private lastFrameMs = 0;
   private resizeListener: (() => void) | null = null;
   private statusSub?: Subscription;
@@ -123,6 +138,10 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
       this.opStates.set(opId, stats[opId].operatorState);
     }
 
+    const nowMs = performance.now();
+    const dtSec = this.lastStatsMs === 0 ? 0 : Math.max(0, (nowMs - this.lastStatsMs) / 1000);
+    this.lastStatsMs = nowMs;
+
     const links = this.paper.model.getLinks();
     for (const link of links) {
       const linkId = String(link.id ?? "");
@@ -130,6 +149,7 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
 
       const sourceOpId = String(link.attributes.source?.id ?? "");
       const sourcePort = String(link.attributes.source?.port ?? "");
+      const targetOpId = String(link.attributes.target?.id ?? "");
       if (!sourceOpId || !sourcePort) continue;
 
       const opStats = stats[sourceOpId];
@@ -140,21 +160,63 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
         // from the previous one.
         stream.prevCount = 0;
         stream.targetRate = 0;
+        stream.prevTargetOutput = 0;
+        stream.queueDepth = 0;
         continue;
       }
 
+      // ---- Per-edge particle spawn rate.
       const portKey = extractPortKey(sourcePort);
       const currentCount = opStats.outputPortMetrics?.[portKey] ?? 0;
+      if (currentCount < stream.prevCount) {
+        // Counter shrinking = workflow reset — rebase to the new baseline.
+        stream.prevCount = currentCount;
+        stream.targetRate = 0;
+        stream.queueDepth = 0;
+        stream.prevTargetOutput = 0;
+        continue;
+      }
       const delta = Math.max(0, currentCount - stream.prevCount);
       stream.prevCount = currentCount;
       stream.targetRate = Math.min(MAX_RATE, delta * RATE_PER_ROW);
+
+      // ---- Bottleneck queue depth.
+      // Per-edge arrival rate (rows out of source per second) vs the target
+      // operator's overall processing rate (aggregatedOutputRowCount delta
+      // per second). When arrivals exceed processing, the edge accumulates
+      // queue depth; otherwise depth decays at QUEUE_DECAY_PER_SEC.
+      const targetStats = targetOpId ? stats[targetOpId] : undefined;
+      if (targetStats && dtSec > 0) {
+        const currentTargetOut = targetStats.aggregatedOutputRowCount ?? 0;
+        if (currentTargetOut < stream.prevTargetOutput) {
+          stream.prevTargetOutput = currentTargetOut;
+          stream.queueDepth = 0;
+        } else {
+          const arrivalsPerSec = delta / dtSec;
+          const targetOutDelta = Math.max(0, currentTargetOut - stream.prevTargetOutput);
+          const targetOutPerSec = targetOutDelta / dtSec;
+          const gap = Math.max(0, arrivalsPerSec - targetOutPerSec);
+          const next = stream.queueDepth + gap * dtSec - QUEUE_DECAY_PER_SEC * dtSec;
+          stream.queueDepth = Math.max(0, Math.min(QUEUE_CAP, next));
+          stream.prevTargetOutput = currentTargetOut;
+        }
+      } else if (!targetStats && dtSec > 0) {
+        stream.queueDepth = Math.max(0, stream.queueDepth - QUEUE_DECAY_PER_SEC * dtSec);
+      }
     }
   }
 
   private getOrCreateStream(linkId: string): PortStream {
     let s = this.streams.get(linkId);
     if (!s) {
-      s = { prevCount: 0, targetRate: 0, currentRate: 0, acc: 0 };
+      s = {
+        prevCount: 0,
+        targetRate: 0,
+        currentRate: 0,
+        acc: 0,
+        prevTargetOutput: 0,
+        queueDepth: 0,
+      };
       this.streams.set(linkId, s);
     }
     return s;
@@ -202,6 +264,7 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
     this.geometry = undefined;
     this.streams.clear();
     this.opStates.clear();
+    this.lastStatsMs = 0;
   }
 
   private tick(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, resize: () => void): void {
@@ -270,6 +333,15 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
     // Operator glow rendered on top of particles so highlighted operators
     // remain visible even when their input edge is dense with particles.
     this.glow.draw(ctx, this.paper, this.opStates, nowMs);
+
+    // Bottleneck queue indicator at the tail of each backed-up edge.
+    if (this.geometry) {
+      const queueRatios = new Map<string, number>();
+      this.streams.forEach((stream, linkId) => {
+        if (stream.queueDepth > 0) queueRatios.set(linkId, stream.queueDepth / QUEUE_CAP);
+      });
+      this.queue.draw(ctx, this.geometry, queueRatios, nowMs);
+    }
   }
 }
 
