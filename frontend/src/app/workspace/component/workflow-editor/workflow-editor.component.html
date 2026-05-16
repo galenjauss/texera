@@ -29,6 +29,8 @@
   <texera-theater-tooltip></texera-theater-tooltip>
   <texera-theater-side-panel></texera-theater-side-panel>
   <texera-theater-scrubber></texera-theater-scrubber>
+  <texera-theater-narration
+    *ngIf="theaterEnabled$ | async"></texera-theater-narration>
   <nz-dropdown-menu
     nzNoAnimation
     #menu="nzDropdownMenu">
