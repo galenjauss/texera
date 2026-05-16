@@ -29,7 +29,8 @@ import { WorkflowStatusService } from "../../service/workflow-status/workflow-st
 import { WorkflowWebsocketService } from "../../service/workflow-websocket/workflow-websocket.service";
 import { TheaterStateService } from "../../service/theater/theater-state.service";
 import { OperatorCurrentTuples, WorkerTuples } from "../../types/workflow-websocket.interface";
-import { OperatorState, OperatorStatistics } from "../../types/execute-workflow.interface";
+import { ExecutionState, OperatorState, OperatorStatistics } from "../../types/execute-workflow.interface";
+import { SnapshotBuffer, TheaterSnapshot } from "./time-travel/snapshot-buffer";
 
 const PARTICLE_CAPACITY = 1000;
 const PARTICLE_SPEED = 0.4; // edge fractions per second → ~2.5s end to end
@@ -113,6 +114,10 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
   private readonly latestTuples = new Map<string, OperatorCurrentTuples>();
   private clickListener: ((e: MouseEvent) => void) | null = null;
   private keyListener: ((e: KeyboardEvent) => void) | null = null;
+  private readonly snapshots = new SnapshotBuffer(600);
+  private rewindSub?: Subscription;
+  private currentRewindIndex: number | null = null;
+  private execStateSub?: Subscription;
 
   constructor(
     private readonly statusService: WorkflowStatusService,
@@ -132,6 +137,20 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
           this.latestTuples.set(event.operatorID, event);
         }
       });
+    this.execStateSub = this.websocketService
+      .subscribeToEvent("WorkflowStateEvent")
+      .subscribe(event => {
+        this.theaterState.setExecutionCompleted(event.state === ExecutionState.Completed);
+        if (event.state === ExecutionState.Initializing || event.state === ExecutionState.Running) {
+          // Fresh run — drop stale snapshots so the scrubber tracks this execution.
+          this.snapshots.clear();
+          this.theaterState.setSnapshotCount(0);
+          this.theaterState.clearRewind();
+        }
+      });
+    this.rewindSub = this.theaterState.rewindIndex$.subscribe(idx => {
+      this.currentRewindIndex = idx;
+    });
     this.attachInteraction();
   }
 
@@ -140,6 +159,10 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
     this.statusSub = undefined;
     this.tuplesSub?.unsubscribe();
     this.tuplesSub = undefined;
+    this.execStateSub?.unsubscribe();
+    this.execStateSub = undefined;
+    this.rewindSub?.unsubscribe();
+    this.rewindSub = undefined;
     this.detachInteraction();
     this.stopLoop();
   }
@@ -411,8 +434,13 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
     const sMat = this.paper.scale();
     canvas.style.transform = `matrix(${sMat.sx}, 0, 0, ${sMat.sy}, ${tMat.tx}, ${tMat.ty})`;
 
-    this.spawnForVisibleEdges(dtMs);
-    this.pool.advance(dtMs);
+    if (this.currentRewindIndex === null) {
+      // Live mode — normal particle simulation.
+      this.spawnForVisibleEdges(dtMs);
+      this.pool.advance(dtMs);
+    }
+    // Rewind mode — particles freeze in place. draw() will use the snapshot
+    // at currentRewindIndex for operator glow and queue ratios.
     this.draw(canvas, ctx, now);
   }
 
@@ -461,18 +489,28 @@ export class TheaterOverlayComponent implements AfterViewInit, OnDestroy {
     }
     ctx.globalAlpha = 1;
 
+    // Pick op states + queue ratios: live from the in-memory state, or from
+    // a captured snapshot if the user is scrubbing.
+    const rewind = this.currentRewindIndex;
+    const snap = rewind !== null ? this.snapshots.at(rewind) : null;
+    const opStates = snap ? snap.opStates : this.opStates;
+    let queueRatios: ReadonlyMap<string, number>;
+    if (snap) {
+      queueRatios = snap.queueRatios;
+    } else {
+      const live = new Map<string, number>();
+      this.streams.forEach((stream, linkId) => {
+        if (stream.queueDepth > 0) live.set(linkId, stream.queueDepth / QUEUE_CAP);
+      });
+      queueRatios = live;
+    }
+
     // Operator glow rendered on top of particles so highlighted operators
     // remain visible even when their input edge is dense with particles.
-    this.glow.draw(ctx, this.paper, this.opStates, nowMs);
+    this.glow.draw(ctx, this.paper, opStates, nowMs);
 
     // Bottleneck queue indicator at the tail of each backed-up edge.
-    if (this.geometry) {
-      const queueRatios = new Map<string, number>();
-      this.streams.forEach((stream, linkId) => {
-        if (stream.queueDepth > 0) queueRatios.set(linkId, stream.queueDepth / QUEUE_CAP);
-      });
-      this.queue.draw(ctx, this.geometry, queueRatios, nowMs);
-    }
+    this.queue.draw(ctx, this.geometry, queueRatios, nowMs);
   }
 }
 

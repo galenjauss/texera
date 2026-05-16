@@ -52,6 +52,7 @@ import { TheaterOverlayComponent } from "../theater/theater-overlay.component";
 import { TheaterToggleButtonComponent } from "../theater/theater-toggle-button.component";
 import { TheaterTooltipComponent } from "../theater/theater-tooltip.component";
 import { TheaterSidePanelComponent } from "../theater/theater-side-panel.component";
+import { TheaterScrubberComponent } from "../theater/theater-scrubber.component";
 import { TheaterStateService } from "../../service/theater/theater-state.service";
 
 // jointjs interactive options for enabling and disabling interactivity
@@ -93,7 +94,7 @@ export const MAIN_CANVAS = {
   selector: "texera-workflow-editor",
   templateUrl: "workflow-editor.component.html",
   styleUrls: ["workflow-editor.component.scss"],
-  imports: [NzDropdownMenuComponent, NzNoAnimationDirective, ContextMenuComponent, NgIf, AgentInteractionComponent, AsyncPipe, TheaterOverlayComponent, TheaterToggleButtonComponent, TheaterTooltipComponent, TheaterSidePanelComponent],
+  imports: [NzDropdownMenuComponent, NzNoAnimationDirective, ContextMenuComponent, NgIf, AgentInteractionComponent, AsyncPipe, TheaterOverlayComponent, TheaterToggleButtonComponent, TheaterTooltipComponent, TheaterSidePanelComponent, TheaterScrubberComponent],
 })
 export class WorkflowEditorComponent implements OnInit, AfterViewInit, OnDestroy {
   editor!: HTMLElement;

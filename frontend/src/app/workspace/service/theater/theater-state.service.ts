@@ -50,11 +50,17 @@ export class TheaterStateService {
   private readonly _enabled$ = new BehaviorSubject<boolean>(false);
   private readonly _tooltip$ = new BehaviorSubject<TheaterTooltipState | null>(null);
   private readonly _selectedOperator$ = new BehaviorSubject<TheaterSelectedOperator | null>(null);
+  private readonly _snapshotCount$ = new BehaviorSubject<number>(0);
+  private readonly _rewindIndex$ = new BehaviorSubject<number | null>(null);
+  private readonly _executionCompleted$ = new BehaviorSubject<boolean>(false);
 
   readonly enabled$: Observable<boolean> = this._enabled$.asObservable();
   readonly tooltip$: Observable<TheaterTooltipState | null> = this._tooltip$.asObservable();
   readonly selectedOperator$: Observable<TheaterSelectedOperator | null> =
     this._selectedOperator$.asObservable();
+  readonly snapshotCount$: Observable<number> = this._snapshotCount$.asObservable();
+  readonly rewindIndex$: Observable<number | null> = this._rewindIndex$.asObservable();
+  readonly executionCompleted$: Observable<boolean> = this._executionCompleted$.asObservable();
 
   get enabled(): boolean {
     return this._enabled$.value;
@@ -95,6 +101,34 @@ export class TheaterStateService {
   clearSelectedOperator(): void {
     if (this._selectedOperator$.value !== null) {
       this._selectedOperator$.next(null);
+    }
+  }
+
+  // ------------------------------------------------------------- time travel
+
+  get snapshotCount(): number {
+    return this._snapshotCount$.value;
+  }
+
+  setSnapshotCount(n: number): void {
+    if (n !== this._snapshotCount$.value) this._snapshotCount$.next(n);
+  }
+
+  get rewindIndex(): number | null {
+    return this._rewindIndex$.value;
+  }
+
+  setRewindIndex(index: number | null): void {
+    if (this._rewindIndex$.value !== index) this._rewindIndex$.next(index);
+  }
+
+  clearRewind(): void {
+    if (this._rewindIndex$.value !== null) this._rewindIndex$.next(null);
+  }
+
+  setExecutionCompleted(completed: boolean): void {
+    if (this._executionCompleted$.value !== completed) {
+      this._executionCompleted$.next(completed);
     }
   }
 }
