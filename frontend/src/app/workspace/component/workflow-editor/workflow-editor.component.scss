@@ -25,6 +25,19 @@
   height: 100%;
 }
 
+// THEATER SMOKE TEST — remove after T02 verification
+#theater-smoke {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 5;
+  transform-origin: 0 0;
+  background: rgba(0, 255, 255, 0.04);
+}
+
 ::ng-deep .hide-region .region {
   display: none;
 }

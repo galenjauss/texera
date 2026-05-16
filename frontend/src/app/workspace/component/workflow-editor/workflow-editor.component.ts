@@ -205,10 +205,80 @@ export class WorkflowEditorComponent implements OnInit, AfterViewInit, OnDestroy
     this.invokeResize();
     this.handleCenterEvent();
     this.handleOperatorChatButton();
+    this._initTheaterSmokeTest();
   }
 
   ngOnDestroy(): void {
     document.removeEventListener("keydown", this._handleKeyboardAction.bind(this));
+    this._teardownTheaterSmokeTest();
+  }
+
+  // ===========================================================================
+  // THEATER SMOKE TEST (T02) — throwaway. Remove after visual verification.
+  // Validates that a <canvas> overlay can stay synced to JointJS paper
+  // translate/scale without breaking JointJS click handling.
+  // ===========================================================================
+  private theaterSmokeCanvas?: HTMLCanvasElement;
+  private theaterSmokeRafId: number | null = null;
+
+  private _initTheaterSmokeTest(): void {
+    const canvas = document.getElementById("theater-smoke") as HTMLCanvasElement | null;
+    if (!canvas || !this.paper) return;
+    this.theaterSmokeCanvas = canvas;
+
+    const resize = () => {
+      const w = this.editorWrapper.offsetWidth;
+      const h = this.editorWrapper.offsetHeight;
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+    };
+    resize();
+    window.addEventListener("resize", resize);
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const start = performance.now();
+    const frame = () => {
+      resize();
+
+      // Sync overlay transform to JointJS paper matrix.
+      const t = this.paper.translate();
+      const s = this.paper.scale();
+      canvas.style.transform = `matrix(${s.sx}, 0, 0, ${s.sy}, ${t.tx}, ${t.ty})`;
+
+      // Draw probe at fixed paper-local coordinates (200, 200) with an orbiting dot.
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const now = performance.now() - start;
+      const angle = (now / 1000) * 2 * Math.PI; // 1 Hz
+
+      // Fixed anchor at paper-local (200, 200).
+      ctx.fillStyle = "#ff3355";
+      ctx.beginPath();
+      ctx.arc(200, 200, 6, 0, 2 * Math.PI);
+      ctx.fill();
+
+      // Orbiting dot to confirm rAF is running.
+      ctx.fillStyle = "#33ddff";
+      ctx.beginPath();
+      ctx.arc(200 + Math.cos(angle) * 40, 200 + Math.sin(angle) * 40, 4, 0, 2 * Math.PI);
+      ctx.fill();
+
+      this.theaterSmokeRafId = requestAnimationFrame(frame);
+    };
+    this.theaterSmokeRafId = requestAnimationFrame(frame);
+
+    // Console banner so smoke test is obvious in DevTools.
+    // eslint-disable-next-line no-console
+    console.log("[Theater T02] smoke test active — red dot anchored at paper-local (200,200), cyan dot orbiting.");
+  }
+
+  private _teardownTheaterSmokeTest(): void {
+    if (this.theaterSmokeRafId !== null) {
+      cancelAnimationFrame(this.theaterSmokeRafId);
+      this.theaterSmokeRafId = null;
+    }
   }
 
   private _handleKeyboardAction(event: any) {
